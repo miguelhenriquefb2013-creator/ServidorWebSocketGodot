@@ -471,7 +471,7 @@ wss.on("connection", (socket) => {
                             y: content.y,
                             z: content.z,
                             r_y: content.r_y,
-                            moving: content.moving
+                            animation: content.animation
                         });
                     }
                 }
