@@ -313,7 +313,10 @@ if (roomToJoin.killerState !== null) {
                 // INICIAR O LOBBY UMA ÚNICA VEZ
 
                 if (!
-                    roomToJoin.lobbyStarted) {
+                    roomToJoin.lobbyStarted
+                &&
+                    content.start === true
+                )
 
                     roomToJoin.lobbyStarted = true;
 
