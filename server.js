@@ -289,6 +289,26 @@ wss.on("connection", (socket) => {
     players: roomPlayers
 });
 
+            // ========================
+            // INICIAR JOGO
+            // ========================
+
+            case "start_game": {
+
+                const room = rooms.get(socket.roomId);
+
+                if (!room || !room.players[uuid]) return;
+
+                if (content.start_game !== true) return;
+
+                if (room.lobbyStarted) return;
+
+                room.lobbyStarted = true;
+
+                sendToRoom(room, "start_game", {});
+
+                break;
+             }
 // ENVIAR POSIÇÃO DO KILLER
 
 if (roomToJoin.killerState !== null) {
