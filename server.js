@@ -194,14 +194,14 @@ wss.on("connection", (socket) => {
                 socket.roomId = newRoomId;
 
                 const room = {
-    players: {},
-    hostUuid: uuid,
-    killerState: null,
-    missionId: null,
-    readyPlayers: new Set(),
-    missionStarted: false,
-    lobbyStarted: false
-};
+                    players: {},
+                    hostUuid: uuid,
+                    killerState: null,
+                    missionId: null,
+                    readyPlayers: new Set(),
+                    missionStarted: false,
+                    lobbyStarted: false
+                };
 
                 rooms.set(newRoomId, room);
 
@@ -273,9 +273,9 @@ wss.on("connection", (socket) => {
                 );
 
                 sendToSocket(socket, "room_joined", {
-    code: roomCode,
-    host_uuid: roomToJoin.hostUuid
-});
+                    code: roomCode,
+                    host_uuid: roomToJoin.hostUuid
+                });
 
                 sendToSocket(socket, "spawn_local_player", {
                     player: newPlayer
@@ -286,8 +286,49 @@ wss.on("connection", (socket) => {
                     .filter(player => player.uuid !== uuid);
 
                 sendToSocket(socket, "spawn_network_players", {
-    players: roomPlayers
-});
+                    players: roomPlayers
+                });
+
+                // ENVIAR POSIÇÃO DO KILLER
+
+                if (roomToJoin.killerState !== null) {
+                    sendToSocket(socket, "killer_update", {
+                        ...roomToJoin.killerState
+                    });
+                }
+
+                // AVISAR OS OUTROS JOGADORES
+
+                for (const clientUuid in roomToJoin.players) {
+
+                    const client = roomToJoin.players[clientUuid];
+
+                    if (client !== socket) {
+                        sendToSocket(client, "spawn_new_player", {
+                            player: newPlayer
+                        });
+                    }
+                }
+
+                // JOGADOR NOVO TAMBÉM VAI PARA O LOBBY
+
+                if (roomToJoin.lobbyStarted) {
+                    sendToSocket(socket, "start_game", {});
+                }
+
+                // SINCRONIZAR MISSÃO EM PREPARAÇÃO
+
+                if (roomToJoin.missionId !== null) {
+
+                    sendToSocket(socket, "mission_selected", {
+                        mission_id: roomToJoin.missionId
+                    });
+
+                    sendReadyUpdate(roomToJoin);
+                }
+
+                break;
+            }
 
             // ========================
             // INICIAR JOGO
@@ -305,64 +346,11 @@ wss.on("connection", (socket) => {
 
                 room.lobbyStarted = true;
 
+                console.log(
+                    `Sala ${socket.roomId} iniciou o jogo!`
+                );
+
                 sendToRoom(room, "start_game", {});
-
-                break;
-             }
-// ENVIAR POSIÇÃO DO KILLER
-
-if (roomToJoin.killerState !== null) {
-    sendToSocket(socket, "killer_update", {
-        ...roomToJoin.killerState
-    });
-}
-
-                // AVISAR OS OUTROS JOGADORES
-
-                for (const clientUuid in roomToJoin.players) {
-
-                    const client = roomToJoin.players[clientUuid];
-
-                    if (client !== socket) {
-                        sendToSocket(client, "spawn_new_player", {
-                            player: newPlayer
-                        });
-                    }
-                }
-
-                // INICIAR O LOBBY UMA ÚNICA VEZ
-
-                if (!
-                    roomToJoin.lobbyStarted
-                &&
-                    content.start === true
-                )
-
-                    roomToJoin.lobbyStarted = true;
-
-                    console.log(
-                        `Sala ${roomCode} iniciou o lobby!`
-                    );
-
-                    sendToRoom(roomToJoin, "start_game", {});
-
-                } else if (roomToJoin.lobbyStarted) {
-
-                    // JOGADOR NOVO TAMBÉM VAI PARA O LOBBY
-
-                    sendToSocket(socket, "start_game", {});
-                }
-
-                // SINCRONIZAR MISSÃO EM PREPARAÇÃO
-
-                if (roomToJoin.missionId !== null) {
-
-                    sendToSocket(socket, "mission_selected", {
-                        mission_id: roomToJoin.missionId
-                    });
-
-                    sendReadyUpdate(roomToJoin);
-                }
 
                 break;
             }
@@ -490,34 +478,36 @@ if (roomToJoin.killerState !== null) {
 
                 break;
             }
-// ========================
-// SINCRONIZAÇÃO DO KILLER
-// ========================
 
-case "killer_position": {
+            // ========================
+            // SINCRONIZAÇÃO DO KILLER
+            // ========================
 
-    const room = rooms.get(socket.roomId);
+            case "killer_position": {
 
-    if (!room || !room.players[uuid]) return;
+                const room = rooms.get(socket.roomId);
 
-    // Somente o host pode controlar o Killer.
-    if (room.hostUuid !== uuid) return;
+                if (!room || !room.players[uuid]) return;
 
-    const { x, y, z, r_y } = content;
+                // Somente el host pode controlar o Killer.
+                if (room.hostUuid !== uuid) return;
 
-    if (![x, y, z, r_y].every(Number.isFinite)) {
-        return;
-    }
+                const { x, y, z, r_y } = content;
 
-    room.killerState = {
-        x, y, z, r_y
-    };
+                if (![x, y, z, r_y].every(Number.isFinite)) {
+                    return;
+                }
 
-    // Enviar para todos os jogadores da sala.
-    sendToRoom(room, "killer_update", room.killerState);
+                room.killerState = {
+                    x, y, z, r_y
+                };
 
-    break;
-}
+                // Enviar para todos os jogadores da sala.
+                sendToRoom(room, "killer_update", room.killerState);
+
+                break;
+            }
+
             // ========================
             // CHAT
             // ========================
@@ -554,22 +544,23 @@ case "killer_position": {
         if (!room) return;
 
         delete room.players[uuid];
+
         // TRANSFERIR HOST
 
-if (room.hostUuid === uuid) {
+        if (room.hostUuid === uuid) {
 
-    room.hostUuid = Object.keys(room.players)[0] || null;
+            room.hostUuid = Object.keys(room.players)[0] || null;
 
-    if (room.hostUuid) {
-        sendToRoom(room, "host_changed", {
-            host_uuid: room.hostUuid
-        });
+            if (room.hostUuid) {
+                sendToRoom(room, "host_changed", {
+                    host_uuid: room.hostUuid
+                });
 
-        console.log(
-            `Novo host da sala ${roomCode}: ${room.hostUuid}`
-        );
-    }
-}
+                console.log(
+                    `Novo host da sala ${roomCode}: ${room.hostUuid}`
+                );
+            }
+        }
 
         room.readyPlayers.delete(uuid);
 
@@ -617,4 +608,4 @@ wss.on("error", (error) => {
 server.on("error", (error) => {
     console.error("Erro no servidor:", error);
 });
-       
+        
