@@ -312,10 +312,8 @@ if (roomToJoin.killerState !== null) {
 
                 // INICIAR O LOBBY UMA ÚNICA VEZ
 
-                if (
-                    getRoomPlayerCount(roomToJoin) >= 2 &&
-                    !roomToJoin.lobbyStarted
-                ) {
+                if (!
+                    roomToJoin.lobbyStarted) {
 
                     roomToJoin.lobbyStarted = true;
 
