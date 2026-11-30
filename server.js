@@ -1,3 +1,4 @@
+
 const express = require("express");
 const WebSocket = require("ws");
 const { v4: uuidv4 } = require("uuid");
@@ -128,17 +129,6 @@ function tryStartMission(room, roomCode) {
 
     room.missionStarted = true;
 
-    // ========================
-    // INICIALIZAR COLETÁVEIS E PONTUAÇÃO
-    // ========================
-
-    room.collectedItems.clear();
-    room.playerPoints = {};
-
-    for (const playerUuid of Object.keys(room.players)) {
-        room.playerPoints[playerUuid] = 0;
-    }
-
     console.log(
         `Iniciando missão ${room.missionId} na sala ${roomCode}`
     );
@@ -210,11 +200,7 @@ wss.on("connection", (socket) => {
                     missionId: null,
                     readyPlayers: new Set(),
                     missionStarted: false,
-                    lobbyStarted: false,
-
-                    // NOVO: COLETÁVEIS E PONTUAÇÃO
-                    collectedItems: new Set(),
-                    playerPoints: {}
+                    lobbyStarted: false
                 };
 
                 rooms.set(newRoomId, room);
@@ -523,58 +509,6 @@ wss.on("connection", (socket) => {
             }
 
             // ========================
-            // COLETAR ITEM
-            // ========================
-
-            case "collect_item": {
-
-                const room = rooms.get(socket.roomId);
-
-                if (!room || !room.players[uuid]) return;
-                if (!room.missionStarted) return;
-
-                const itemId = content.item_id;
-
-                if (
-                    typeof itemId !== "string" ||
-                    itemId.length === 0
-                ) {
-                    return;
-                }
-
-                // IMPEDIR COLETA DUPLICADA
-
-                if (room.collectedItems.has(itemId)) {
-                    return;
-                }
-
-                room.collectedItems.add(itemId);
-
-                // ADICIONAR PONTOS AO JOGADOR
-
-                if (room.playerPoints[uuid] === undefined) {
-                    room.playerPoints[uuid] = 0;
-                }
-
-                room.playerPoints[uuid] += 5;
-
-                // AVISAR TODOS OS JOGADORES
-
-                sendToRoom(room, "collectable_collected", {
-                    item_id: itemId,
-                    uuid: uuid,
-                    points: 5,
-                    total_points: room.playerPoints[uuid]
-                });
-
-                console.log(
-                    `${uuid} coletou ${itemId}. Pontos: ${room.playerPoints[uuid]}`
-                );
-
-                break;
-            }
-
-            // ========================
             // CHAT
             // ========================
 
@@ -674,3 +608,4 @@ wss.on("error", (error) => {
 server.on("error", (error) => {
     console.error("Erro no servidor:", error);
 });
+        
