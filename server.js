@@ -241,6 +241,9 @@ wss.on("connection", (socket) => {
                     code: newRoomId,
                     host_uuid: room.hostUuid
                 });
+                sendToSocket(socket, "coins_update", {
+                    coins: room.coins
+                });
 
                 sendToSocket(socket, "spawn_local_player", {
                     player: newPlayer
