@@ -200,7 +200,8 @@ wss.on("connection", (socket) => {
                     missionId: null,
                     readyPlayers: new Set(),
                     missionStarted: false,
-                    lobbyStarted: false
+                    lobbyStarted: false,
+                    coins: 0
                 };
 
                 rooms.set(newRoomId, room);
@@ -275,6 +276,9 @@ wss.on("connection", (socket) => {
                 sendToSocket(socket, "room_joined", {
                     code: roomCode,
                     host_uuid: roomToJoin.hostUuid
+                });
+                sendToSocket(socket, "coins_update", {
+                    coins: roomToJoin.coins
                 });
 
                 sendToSocket(socket, "spawn_local_player", {
