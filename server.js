@@ -171,6 +171,28 @@ wss.on("connection", (socket) => {
         const content = data.content || {};
 
         switch (data.cmd) {
+                case "coins_change": {
+
+    const room = rooms.get(socket.roomId);
+
+    if (!room || !room.players[uuid]) return;
+
+    const amount = content.amount;
+
+    if (!Number.isSafeInteger(amount)) return;
+
+    const newCoins = room.coins + amount;
+
+    if (newCoins < 0) return;
+
+    room.coins = newCoins;
+
+    sendToRoom(room, "coins_update", {
+        coins: room.coins
+    });
+
+    break;
+                }
 
             // ========================
             // CRIAR SALA
