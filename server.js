@@ -18,8 +18,7 @@ const rooms = new Map();
 // ========================
 
 const AVAILABLE_SURVIVORS = new Set([
-    "charlie",
-    "rosemary"
+    "charlie"
 ]);
 
 // ========================
