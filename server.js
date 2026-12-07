@@ -14,6 +14,15 @@ const wss = new WebSocket.Server({ server });
 const rooms = new Map();
 
 // ========================
+// SOBREVIVENTES DISPONÍVEIS
+// ========================
+
+const AVAILABLE_SURVIVORS = new Set([
+    "charlie",
+    "rosemary"
+]);
+
+// ========================
 // UTILITÁRIOS
 // ========================
 
@@ -76,6 +85,7 @@ const playerlist = {
         const player = {
             uuid,
             room: roomCode,
+            survivor_id: "charlie",
             x: isFirstPlayer ? 550 : 700,
             y: 300
         };
@@ -83,6 +93,16 @@ const playerlist = {
         this.players.push(player);
 
         return player;
+    },
+
+    setSurvivor(uuid, survivorId) {
+        const player = this.get(uuid);
+
+        if (!player) return false;
+
+        player.survivor_id = survivorId;
+
+        return true;
     },
 
     update(uuid, newX, newY, newZ, newRY) {
@@ -171,28 +191,29 @@ wss.on("connection", (socket) => {
         const content = data.content || {};
 
         switch (data.cmd) {
-                case "coins_change": {
 
-    const room = rooms.get(socket.roomId);
+            case "coins_change": {
 
-    if (!room || !room.players[uuid]) return;
+                const room = rooms.get(socket.roomId);
 
-    const amount = content.amount;
+                if (!room || !room.players[uuid]) return;
 
-    if (!Number.isSafeInteger(amount)) return;
+                const amount = content.amount;
 
-    const newCoins = room.coins + amount;
+                if (!Number.isSafeInteger(amount)) return;
 
-    if (newCoins < 0) return;
+                const newCoins = room.coins + amount;
 
-    room.coins = newCoins;
+                if (newCoins < 0) return;
 
-    sendToRoom(room, "coins_update", {
-        coins: room.coins
-    });
+                room.coins = newCoins;
 
-    break;
-                }
+                sendToRoom(room, "coins_update", {
+                    coins: room.coins
+                });
+
+                break;
+            }
 
             // ========================
             // CRIAR SALA
@@ -241,6 +262,7 @@ wss.on("connection", (socket) => {
                     code: newRoomId,
                     host_uuid: room.hostUuid
                 });
+
                 sendToSocket(socket, "coins_update", {
                     coins: room.coins
                 });
@@ -302,6 +324,7 @@ wss.on("connection", (socket) => {
                     code: roomCode,
                     host_uuid: roomToJoin.hostUuid
                 });
+
                 sendToSocket(socket, "coins_update", {
                     coins: roomToJoin.coins
                 });
@@ -355,6 +378,43 @@ wss.on("connection", (socket) => {
 
                     sendReadyUpdate(roomToJoin);
                 }
+
+                break;
+            }
+
+            // ========================
+            // SELECIONAR SOBREVIVENTE
+            // ========================
+
+            case "select_survivor": {
+
+                const room = rooms.get(socket.roomId);
+
+                if (!room || !room.players[uuid]) return;
+
+                if (room.missionStarted) return;
+
+                const survivorId = String(
+                    content.survivor_id || ""
+                ).trim().toLowerCase();
+
+                if (!AVAILABLE_SURVIVORS.has(survivorId)) {
+                    sendToSocket(socket, "error", {
+                        msg: "Sobrevivente inválido."
+                    });
+                    return;
+                }
+
+                playerlist.setSurvivor(uuid, survivorId);
+
+                console.log(
+                    `${uuid} selecionou o sobrevivente ${survivorId}`
+                );
+
+                sendToRoom(room, "survivor_selected", {
+                    uuid,
+                    survivor_id: survivorId
+                });
 
                 break;
             }
@@ -463,8 +523,6 @@ wss.on("connection", (socket) => {
 
                 sendReadyUpdate(room);
 
-                // VERIFICAR SE TODOS ESTÃO PRONTOS
-
                 tryStartMission(room, socket.roomId);
 
                 break;
@@ -531,7 +589,6 @@ wss.on("connection", (socket) => {
                     x, y, z, r_y
                 };
 
-                // Enviar para todos os jogadores da sala.
                 sendToRoom(room, "killer_update", room.killerState);
 
                 break;
@@ -618,9 +675,6 @@ wss.on("connection", (socket) => {
 
             sendReadyUpdate(room);
 
-            // SE TODOS OS RESTANTES JÁ ESTIVEREM PRONTOS,
-            // INICIAR A MISSÃO.
-
             tryStartMission(room, roomCode);
         }
     });
@@ -637,4 +691,4 @@ wss.on("error", (error) => {
 server.on("error", (error) => {
     console.error("Erro no servidor:", error);
 });
-        
+                
