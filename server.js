@@ -18,7 +18,8 @@ const rooms = new Map();
 // ========================
 
 const AVAILABLE_SURVIVORS = new Set([
-    "charlie"
+    "charlie",
+    "tasha"
 ]);
 
 // ========================
@@ -575,7 +576,7 @@ wss.on("connection", (socket) => {
 
                 if (!room || !room.players[uuid]) return;
 
-                // Somente el host pode controlar o Killer.
+                // Somente o host pode controlar o Killer.
                 if (room.hostUuid !== uuid) return;
 
                 const { x, y, z, r_y } = content;
@@ -690,4 +691,3 @@ wss.on("error", (error) => {
 server.on("error", (error) => {
     console.error("Erro no servidor:", error);
 });
-                
