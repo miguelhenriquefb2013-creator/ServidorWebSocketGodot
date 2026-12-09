@@ -1,7 +1,8 @@
-
 const express = require("express");
 const WebSocket = require("ws");
-const { v4: uuidv4 } = require("uuid");
+const {
+    v4: uuidv4
+} = require("uuid");
 
 const app = express();
 const PORT = process.env.PORT || 9090;
@@ -10,7 +11,9 @@ const server = app.listen(PORT, () => {
     console.log(`Servidor iniciado na porta: ${PORT}`);
 });
 
-const wss = new WebSocket.Server({ server });
+const wss = new WebSocket.Server({
+    server
+});
 const rooms = new Map();
 
 // ========================
@@ -87,7 +90,9 @@ const playerlist = {
             room: roomCode,
             survivor_id: "charlie",
             x: isFirstPlayer ? 550 : 700,
-            y: 300
+            y: 300,
+            is_hiding: false,
+            hiding_spot_id: ""
         };
 
         this.players.push(player);
@@ -244,7 +249,8 @@ wss.on("connection", (socket) => {
                     readyPlayers: new Set(),
                     missionStarted: false,
                     lobbyStarted: false,
-                    coins: 0
+                    coins: 0,
+                    hidingSpots: new Map()
                 };
 
                 rooms.set(newRoomId, room);
@@ -527,7 +533,81 @@ wss.on("connection", (socket) => {
 
                 break;
             }
+            // ========================
+            // ESCONDERIJO
+            // ========================
 
+            case "hide_request": {
+
+                const room = rooms.get(socket.roomId);
+
+                if (!room || !room.players[uuid]) return;
+
+                const action = content.action;
+                const spotId = String(content.spot_id || "");
+
+                if (!spotId) return;
+
+                const player = playerlist.get(uuid);
+
+                if (!player) return;
+
+                // ENTRAR NO ESCONDERIJO
+
+                if (action === "enter") {
+
+                    if (player.is_hiding) return;
+
+                    const occupyingUuid = room.hidingSpots.get(spotId);
+
+                    if (occupyingUuid && occupyingUuid !== uuid) {
+                        sendToSocket(socket, "hide_result", {
+                            accepted: false,
+                            action: "enter",
+                            spot_id: spotId
+                        });
+                        return;
+                    }
+
+                    room.hidingSpots.set(spotId, uuid);
+
+                    player.is_hiding = true;
+                    player.hiding_spot_id = spotId;
+
+                }
+
+                // SAIR DO ESCONDERIJO
+                else if (action === "exit") {
+
+                    if (!player.is_hiding) return;
+
+                    if (player.hiding_spot_id !== spotId) return;
+
+                    if (room.hidingSpots.get(spotId) !== uuid) return;
+
+                    room.hidingSpots.delete(spotId);
+
+                    player.is_hiding = false;
+                    player.hiding_spot_id = "";
+
+                } else {
+                    return;
+                }
+
+                sendToRoom(room, "hiding_state", {
+                    uuid,
+                    is_hiding: player.is_hiding,
+                    spot_id: spotId
+                });
+
+                sendToSocket(socket, "hide_result", {
+                    accepted: true,
+                    action,
+                    spot_id: spotId
+                });
+
+                break;
+            }
             // ========================
             // POSIÇÃO
             // ========================
@@ -579,14 +659,22 @@ wss.on("connection", (socket) => {
                 // Somente o host pode controlar o Killer.
                 if (room.hostUuid !== uuid) return;
 
-                const { x, y, z, r_y } = content;
+                const {
+                    x,
+                    y,
+                    z,
+                    r_y
+                } = content;
 
                 if (![x, y, z, r_y].every(Number.isFinite)) {
                     return;
                 }
 
                 room.killerState = {
-                    x, y, z, r_y
+                    x,
+                    y,
+                    z,
+                    r_y
                 };
 
                 sendToRoom(room, "killer_update", room.killerState);
@@ -628,6 +716,21 @@ wss.on("connection", (socket) => {
         const room = rooms.get(roomCode);
 
         if (!room) return;
+        // LIBERAR ESCONDERIJOS DO JOGADOR
+
+        for (const [spotId, occupyingUuid] of room.hidingSpots) {
+
+            if (occupyingUuid === uuid) {
+
+                room.hidingSpots.delete(spotId);
+
+                sendToRoom(room, "hiding_state", {
+                    uuid,
+                    is_hiding: false,
+                    spot_id: spotId
+                });
+            }
+        }
 
         delete room.players[uuid];
 
