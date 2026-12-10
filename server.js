@@ -98,16 +98,73 @@ function finishExtraction(room, roomCode) {
         }
     }
 
+    const missionRewards = {
+        mission_01: 100,
+        mission_02: 200,
+        mission_03: 250
+    };
+
+    const reward = missionRewards[room.missionId] || 0;
+
     console.log(
         `Extração encerrada na sala ${roomCode}. ` +
         `Salvos: ${savedPlayers.length}. ` +
-        `Eliminados: ${eliminatedPlayers.length}.`
+        `Eliminados: ${eliminatedPlayers.length}. ` +
+        `Recompensa: ${reward}.`
     );
 
     sendToRoom(room, "extraction_finished", {
+        mission_id: room.missionId,
         saved_players: savedPlayers,
-        eliminated_players: eliminatedPlayers
+        eliminated_players: eliminatedPlayers,
+        reward
     });
+
+    // A cota pertence à missão que acabou; não é a recompensa.
+    room.coins = 0;
+    sendToRoom(room, "coins_update", {
+        coins: room.coins
+    });
+
+    // Dá tempo para todos carregarem o lobby antes de liberar outra missão.
+    room.lobbyResetTimer = setTimeout(() => {
+        resetMissionForLobby(room, roomCode);
+    }, 6000);
+}
+
+function resetMissionForLobby(room, roomCode) {
+    if (!room || rooms.get(roomCode) !== room) return;
+
+    room.missionId = null;
+    room.missionStarted = false;
+    room.missionReady = false;
+    room.missionFinished = false;
+    room.lobbyStarted = true;
+
+    room.readyPlayers.clear();
+    room.completedMissionObjectives.clear();
+    room.completedPuzzles.clear();
+    room.puzzleLocks.clear();
+    room.hidingSpots.clear();
+
+    room.extractionActive = false;
+    room.extractionEndAt = 0;
+    room.extractionPlayers.clear();
+    room.escapedPlayers.clear();
+    room.changeeLoneliness = 100;
+    room.killerState = null;
+
+    if (room.extractionTimer) {
+        clearTimeout(room.extractionTimer);
+        room.extractionTimer = null;
+    }
+
+    if (room.lobbyResetTimer) {
+        clearTimeout(room.lobbyResetTimer);
+        room.lobbyResetTimer = null;
+    }
+
+    console.log(`Sala ${roomCode} pronta para selecionar outra missão.`);
 }
 
 // ========================
@@ -332,6 +389,7 @@ wss.on("connection", (socket) => {
                     missionFinished: false,
                     extractionEndAt: 0,
                     extractionTimer: null,
+                    lobbyResetTimer: null,
                     extractionPlayers: new Set(),
                     escapedPlayers: new Set(),
                     changeeLoneliness: 100
@@ -544,7 +602,11 @@ wss.on("connection", (socket) => {
 
                 if (!room || !room.players[uuid]) return;
 
-                if (!room.lobbyStarted || room.missionStarted) {
+                if (
+                    !room.lobbyStarted ||
+                    room.missionStarted ||
+                    room.missionFinished
+                ) {
                     return;
                 }
 
@@ -953,7 +1015,7 @@ wss.on("connection", (socket) => {
                 // Somente o host pode iniciar a extração.
                 if (room.hostUuid !== uuid) return;
 
-                if (!room.missionStarted) return;
+                if (!room.missionStarted || !room.missionReady) return;
 
                 if (room.extractionActive || room.missionFinished) return;
 
@@ -1124,6 +1186,11 @@ wss.on("connection", (socket) => {
             if (room.extractionTimer) {
                 clearTimeout(room.extractionTimer);
                 room.extractionTimer = null;
+            }
+
+            if (room.lobbyResetTimer) {
+                clearTimeout(room.lobbyResetTimer);
+                room.lobbyResetTimer = null;
             }
 
             rooms.delete(roomCode);
