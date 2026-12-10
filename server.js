@@ -73,6 +73,44 @@ function sendReadyUpdate(room) {
 }
 
 // ========================
+// FINALIZAR EXTRAÇÃO
+// ========================
+
+function finishExtraction(room, roomCode) {
+    if (!room || !room.extractionActive) return;
+
+    room.extractionActive = false;
+    room.missionFinished = true;
+
+    if (room.extractionTimer) {
+        clearTimeout(room.extractionTimer);
+        room.extractionTimer = null;
+    }
+
+    const savedPlayers = [];
+    const eliminatedPlayers = [];
+
+    for (const playerUuid of room.extractionPlayers) {
+        if (room.escapedPlayers.has(playerUuid)) {
+            savedPlayers.push(playerUuid);
+        } else {
+            eliminatedPlayers.push(playerUuid);
+        }
+    }
+
+    console.log(
+        `Extração encerrada na sala ${roomCode}. ` +
+        `Salvos: ${savedPlayers.length}. ` +
+        `Eliminados: ${eliminatedPlayers.length}.`
+    );
+
+    sendToRoom(room, "extraction_finished", {
+        saved_players: savedPlayers,
+        eliminated_players: eliminatedPlayers
+    });
+}
+
+// ========================
 // SISTEMA DE JOGADORES
 // ========================
 
@@ -254,7 +292,13 @@ wss.on("connection", (socket) => {
                     coins: 0,
                     hidingSpots: new Map(),
                     puzzleLocks: new Map(),
-                    completedPuzzles: new Set()
+                    completedPuzzles: new Set(),
+                    extractionActive: false,
+                    missionFinished: false,
+                    extractionEndAt: 0,
+                    extractionTimer: null,
+                    extractionPlayers: new Set(),
+                    escapedPlayers: new Set()
                 };
 
                 rooms.set(newRoomId, room);
@@ -795,6 +839,88 @@ wss.on("connection", (socket) => {
             }
 
             // ========================
+            // INICIAR EXTRAÇÃO
+            // ========================
+
+            case "extraction_start": {
+
+                const room = rooms.get(socket.roomId);
+
+                if (!room || !room.players[uuid]) return;
+
+                // Somente o host pode iniciar a extração.
+                if (room.hostUuid !== uuid) return;
+
+                if (!room.missionStarted) return;
+
+                if (room.extractionActive || room.missionFinished) return;
+
+                const duration = Number(content.duration);
+
+                if (!Number.isInteger(duration)) return;
+
+                if (duration < 30 || duration > 300) return;
+
+                room.extractionActive = true;
+                room.missionFinished = false;
+                room.extractionEndAt = Date.now() + duration * 1000;
+
+                room.extractionPlayers = new Set(
+                    Object.keys(room.players)
+                );
+
+                room.escapedPlayers = new Set();
+
+                console.log(
+                    `Overclock iniciado na sala ${socket.roomId}. ` +
+                    `Tempo: ${duration} segundos.`
+                );
+
+                sendToRoom(room, "extraction_started", {
+                    duration,
+                    end_at: room.extractionEndAt
+                });
+
+                room.extractionTimer = setTimeout(() => {
+                    finishExtraction(room, socket.roomId);
+                }, duration * 1000);
+
+                break;
+            }
+
+            // ========================
+            // JOGADOR CHEGOU À SAFEZONE
+            // ========================
+
+            case "extraction_escape": {
+
+                const room = rooms.get(socket.roomId);
+
+                if (!room || !room.players[uuid]) return;
+
+                if (!room.extractionActive) return;
+
+                if (!room.extractionPlayers.has(uuid)) return;
+
+                if (room.escapedPlayers.has(uuid)) return;
+
+                room.escapedPlayers.add(uuid);
+
+                sendToRoom(room, "extraction_player_escaped", {
+                    uuid,
+                    escaped: room.escapedPlayers.size,
+                    total: room.extractionPlayers.size
+                });
+
+                console.log(
+                    `Jogador ${uuid} chegou à SafeZone ` +
+                    `(${room.escapedPlayers.size}/${room.extractionPlayers.size}).`
+                );
+
+                break;
+            }
+
+            // ========================
             // CHAT
             // ========================
 
@@ -892,6 +1018,11 @@ wss.on("connection", (socket) => {
         // REMOVER SALA VAZIA
 
         if (getRoomPlayerCount(room) === 0) {
+
+            if (room.extractionTimer) {
+                clearTimeout(room.extractionTimer);
+                room.extractionTimer = null;
+            }
 
             rooms.delete(roomCode);
 
