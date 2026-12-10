@@ -293,6 +293,7 @@ wss.on("connection", (socket) => {
                     hidingSpots: new Map(),
                     puzzleLocks: new Map(),
                     completedPuzzles: new Set(),
+                    completedMissionObjectives: new Set(),
                     extractionActive: false,
                     missionFinished: false,
                     extractionEndAt: 0,
@@ -754,6 +755,41 @@ wss.on("connection", (socket) => {
                 sendToRoom(room, "changee_loneliness_update", {
                     value: room.changeeLoneliness
                 });
+
+                break;
+            }
+
+            // ========================
+            // CONCLUIR OBJETIVO DA MISSÃO
+            // ========================
+
+            case "mission_objective_complete": {
+
+                const room = rooms.get(socket.roomId);
+
+                if (!room || !room.players[uuid]) return;
+                if (!room.missionStarted || room.missionFinished) return;
+
+                const objectiveId = String(
+                    content.objective_id || ""
+                ).trim();
+
+                if (!objectiveId || objectiveId.length > 128) return;
+
+                // Impede que o mesmo objetivo seja concluído mais de uma vez.
+                if (room.completedMissionObjectives.has(objectiveId)) return;
+
+                room.completedMissionObjectives.add(objectiveId);
+
+                sendToRoom(room, "mission_objective_update", {
+                    objective_id: objectiveId,
+                    completed: true,
+                    completed_by: uuid
+                });
+
+                console.log(
+                    `Objetivo ${objectiveId} concluído na sala ${socket.roomId}`
+                );
 
                 break;
             }
