@@ -1042,7 +1042,9 @@ wss.on("connection", (socket) => {
 
                 sendToRoom(room, "extraction_started", {
                     duration,
-                    end_at: room.extractionEndAt
+                    end_at: room.extractionEndAt,
+                    total_players: room.extractionPlayers.size,
+                    escaped: 0
                 });
 
                 room.extractionTimer = setTimeout(() => {
