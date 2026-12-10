@@ -298,7 +298,8 @@ wss.on("connection", (socket) => {
                     extractionEndAt: 0,
                     extractionTimer: null,
                     extractionPlayers: new Set(),
-                    escapedPlayers: new Set()
+                    escapedPlayers: new Set(),
+                    changeeLoneliness: 100
                 };
 
                 rooms.set(newRoomId, room);
@@ -727,6 +728,32 @@ wss.on("connection", (socket) => {
                 };
 
                 sendToRoom(room, "killer_update", room.killerState);
+
+                break;
+            }
+
+            // ========================
+            // SINCRONIZAR LONELINESS DO CHANGEE
+            // ========================
+
+            case "changee_loneliness": {
+
+                const room = rooms.get(socket.roomId);
+
+                if (!room || !room.players[uuid]) return;
+
+                // Somente o host calcula e envia a barra do Changee.
+                if (room.hostUuid !== uuid) return;
+
+                const value = Number(content.value);
+
+                if (!Number.isFinite(value)) return;
+
+                room.changeeLoneliness = Math.max(0, Math.min(100, value));
+
+                sendToRoom(room, "changee_loneliness_update", {
+                    value: room.changeeLoneliness
+                });
 
                 break;
             }
