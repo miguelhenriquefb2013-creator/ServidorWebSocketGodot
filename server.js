@@ -1,3 +1,4 @@
+
 const express = require("express");
 const WebSocket = require("ws");
 const {
@@ -14,6 +15,7 @@ const server = app.listen(PORT, () => {
 const wss = new WebSocket.Server({
     server
 });
+
 const rooms = new Map();
 
 // ========================
@@ -169,629 +171,654 @@ function tryStartMission(room, roomCode) {
 
 wss.on("connection", (socket) => {
 
-            const uuid = uuidv4();
-            socket.uuid = uuid;
+    const uuid = uuidv4();
+    socket.uuid = uuid;
 
-            console.log(`Cliente conectado: ${uuid}`);
+    console.log(`Cliente conectado: ${uuid}`);
 
-            sendToSocket(socket, "joined_server", {
-                uuid
-            });
+    sendToSocket(socket, "joined_server", {
+        uuid
+    });
 
-            socket.on("message", (message) => {
+    socket.on("message", (message) => {
 
-                let data;
+        let data;
 
-                try {
-                    data = JSON.parse(message.toString());
-                } catch (err) {
-                    console.error("Erro ao interpretar mensagem:", err);
+        try {
+            data = JSON.parse(message.toString());
+        } catch (err) {
+            console.error("Erro ao interpretar mensagem:", err);
+            return;
+        }
+
+        if (!data || typeof data.cmd !== "string") {
+            return;
+        }
+
+        const content = data.content || {};
+
+        switch (data.cmd) {
+
+            case "coins_change": {
+
+                const room = rooms.get(socket.roomId);
+
+                if (!room || !room.players[uuid]) return;
+
+                const amount = content.amount;
+
+                if (!Number.isSafeInteger(amount)) return;
+
+                const newCoins = room.coins + amount;
+
+                if (newCoins < 0) return;
+
+                room.coins = newCoins;
+
+                sendToRoom(room, "coins_update", {
+                    coins: room.coins
+                });
+
+                break;
+            }
+
+            // ========================
+            // CRIAR SALA
+            // ========================
+
+            case "create_room": {
+
+                if (socket.roomId) {
+                    sendToSocket(socket, "error", {
+                        msg: "Você já está em uma sala."
+                    });
                     return;
                 }
 
-                if (!data || typeof data.cmd !== "string") {
+                let newRoomId;
+
+                do {
+                    newRoomId = generateRoomCode();
+                } while (rooms.has(newRoomId));
+
+                socket.roomId = newRoomId;
+
+                const room = {
+                    players: {},
+                    hostUuid: uuid,
+                    killerState: null,
+                    missionId: null,
+                    readyPlayers: new Set(),
+                    missionStarted: false,
+                    lobbyStarted: false,
+                    coins: 0,
+                    hidingSpots: new Map(),
+                    puzzleLocks: new Map(),
+                    completedPuzzles: new Set()
+                };
+
+                rooms.set(newRoomId, room);
+
+                room.players[uuid] = socket;
+
+                const newPlayer = playerlist.add(
+                    uuid,
+                    newRoomId
+                );
+
+                console.log(`Sala ${newRoomId} criada por ${uuid}`);
+
+                sendToSocket(socket, "room_created", {
+                    code: newRoomId,
+                    host_uuid: room.hostUuid
+                });
+
+                sendToSocket(socket, "coins_update", {
+                    coins: room.coins
+                });
+
+                sendToSocket(socket, "spawn_local_player", {
+                    player: newPlayer
+                });
+
+                break;
+            }
+
+            // ========================
+            // ENTRAR NA SALA
+            // ========================
+
+            case "join_room": {
+
+                if (socket.roomId) {
+                    sendToSocket(socket, "error", {
+                        msg: "Você já está em uma sala."
+                    });
                     return;
                 }
 
-                const content = data.content || {};
+                const roomCode = String(
+                    content.code || ""
+                ).toUpperCase();
 
-                switch (data.cmd) {
+                const roomToJoin = rooms.get(roomCode);
 
-                    case "coins_change": {
+                if (!roomToJoin) {
+                    sendToSocket(socket, "error", {
+                        msg: "Sala não encontrada."
+                    });
+                    return;
+                }
 
-                        const room = rooms.get(socket.roomId);
+                if (roomToJoin.missionStarted) {
+                    sendToSocket(socket, "error", {
+                        msg: "A missão já começou."
+                    });
+                    return;
+                }
 
-                        if (!room || !room.players[uuid]) return;
+                socket.roomId = roomCode;
 
-                        const amount = content.amount;
+                roomToJoin.players[uuid] = socket;
 
-                        if (!Number.isSafeInteger(amount)) return;
+                const newPlayer = playerlist.add(
+                    uuid,
+                    roomCode
+                );
 
-                        const newCoins = room.coins + amount;
+                console.log(
+                    `Jogador ${uuid} entrou na sala ${roomCode}`
+                );
 
-                        if (newCoins < 0) return;
+                sendToSocket(socket, "room_joined", {
+                    code: roomCode,
+                    host_uuid: roomToJoin.hostUuid
+                });
 
-                        room.coins = newCoins;
+                sendToSocket(socket, "coins_update", {
+                    coins: roomToJoin.coins
+                });
 
-                        sendToRoom(room, "coins_update", {
-                            coins: room.coins
-                        });
+                sendToSocket(socket, "spawn_local_player", {
+                    player: newPlayer
+                });
 
-                        break;
-                    }
+                const roomPlayers = playerlist
+                    .getByRoom(roomCode)
+                    .filter(player => player.uuid !== uuid);
 
-                    // ========================
-                    // CRIAR SALA
-                    // ========================
+                sendToSocket(socket, "spawn_network_players", {
+                    players: roomPlayers
+                });
 
-                    case "create_room": {
+                // ENVIAR POSIÇÃO DO KILLER
 
-                        if (socket.roomId) {
-                            sendToSocket(socket, "error", {
-                                msg: "Você já está em uma sala."
-                            });
-                            return;
-                        }
+                if (roomToJoin.killerState !== null) {
+                    sendToSocket(socket, "killer_update", {
+                        ...roomToJoin.killerState
+                    });
+                }
 
-                        let newRoomId;
+                // AVISAR OS OUTROS JOGADORES
 
-                        do {
-                            newRoomId = generateRoomCode();
-                        } while (rooms.has(newRoomId));
+                for (const clientUuid in roomToJoin.players) {
 
-                        socket.roomId = newRoomId;
+                    const client = roomToJoin.players[clientUuid];
 
-                        const room = {
-                            players: {},
-                            hostUuid: uuid,
-                            killerState: null,
-                            missionId: null,
-                            readyPlayers: new Set(),
-                            missionStarted: false,
-                            lobbyStarted: false,
-                            coins: 0,
-                            hidingSpots: new Map(),
-                            puzzleLocks: new Map(),
-                            completedPuzzles: new Set()
-                        };
-
-                        rooms.set(newRoomId, room);
-
-                        room.players[uuid] = socket;
-
-                        const newPlayer = playerlist.add(
-                            uuid,
-                            newRoomId
-                        );
-
-                        console.log(`Sala ${newRoomId} criada por ${uuid}`);
-
-                        sendToSocket(socket, "room_created", {
-                            code: newRoomId,
-                            host_uuid: room.hostUuid
-                        });
-
-                        sendToSocket(socket, "coins_update", {
-                            coins: room.coins
-                        });
-
-                        sendToSocket(socket, "spawn_local_player", {
+                    if (client !== socket) {
+                        sendToSocket(client, "spawn_new_player", {
                             player: newPlayer
                         });
-
-                        break;
                     }
+                }
 
-                    // ========================
-                    // ENTRAR NA SALA
-                    // ========================
+                // JOGADOR NOVO TAMBÉM VAI PARA O LOBBY
 
-                    case "join_room": {
+                if (roomToJoin.lobbyStarted) {
+                    sendToSocket(socket, "start_game", {});
+                }
 
-                        if (socket.roomId) {
-                            sendToSocket(socket, "error", {
-                                msg: "Você já está em uma sala."
-                            });
-                            return;
-                        }
+                // SINCRONIZAR MISSÃO EM PREPARAÇÃO
 
-                        const roomCode = String(
-                            content.code || ""
-                        ).toUpperCase();
+                if (roomToJoin.missionId !== null) {
 
-                        const roomToJoin = rooms.get(roomCode);
+                    sendToSocket(socket, "mission_selected", {
+                        mission_id: roomToJoin.missionId
+                    });
 
-                        if (!roomToJoin) {
-                            sendToSocket(socket, "error", {
-                                msg: "Sala não encontrada."
-                            });
-                            return;
-                        }
+                    sendReadyUpdate(roomToJoin);
+                }
 
-                        if (roomToJoin.missionStarted) {
-                            sendToSocket(socket, "error", {
-                                msg: "A missão já começou."
-                            });
-                            return;
-                        }
+                break;
+            }
 
-                        socket.roomId = roomCode;
+            // ========================
+            // SELECIONAR SOBREVIVENTE
+            // ========================
 
-                        roomToJoin.players[uuid] = socket;
+            case "select_survivor": {
 
-                        const newPlayer = playerlist.add(
-                            uuid,
-                            roomCode
-                        );
+                const room = rooms.get(socket.roomId);
 
-                        console.log(
-                            `Jogador ${uuid} entrou na sala ${roomCode}`
-                        );
+                if (!room || !room.players[uuid]) return;
 
-                        sendToSocket(socket, "room_joined", {
-                            code: roomCode,
-                            host_uuid: roomToJoin.hostUuid
-                        });
+                if (room.missionStarted) return;
 
-                        sendToSocket(socket, "coins_update", {
-                            coins: roomToJoin.coins
-                        });
+                const survivorId = String(
+                    content.survivor_id || ""
+                ).trim().toLowerCase();
 
-                        sendToSocket(socket, "spawn_local_player", {
-                            player: newPlayer
-                        });
+                if (!AVAILABLE_SURVIVORS.has(survivorId)) {
+                    sendToSocket(socket, "error", {
+                        msg: "Sobrevivente inválido."
+                    });
+                    return;
+                }
 
-                        const roomPlayers = playerlist
-                            .getByRoom(roomCode)
-                            .filter(player => player.uuid !== uuid);
+                playerlist.setSurvivor(uuid, survivorId);
 
-                        sendToSocket(socket, "spawn_network_players", {
-                            players: roomPlayers
-                        });
+                console.log(
+                    `${uuid} selecionou o sobrevivente ${survivorId}`
+                );
 
-                        // ENVIAR POSIÇÃO DO KILLER
+                sendToRoom(room, "survivor_selected", {
+                    uuid,
+                    survivor_id: survivorId
+                });
 
-                        if (roomToJoin.killerState !== null) {
-                            sendToSocket(socket, "killer_update", {
-                                ...roomToJoin.killerState
-                            });
-                        }
+                break;
+            }
 
-                        // AVISAR OS OUTROS JOGADORES
+            // ========================
+            // INICIAR JOGO
+            // ========================
 
-                        for (const clientUuid in roomToJoin.players) {
+            case "start_game": {
 
-                            const client = roomToJoin.players[clientUuid];
+                const room = rooms.get(socket.roomId);
 
-                            if (client !== socket) {
-                                sendToSocket(client, "spawn_new_player", {
-                                    player: newPlayer
-                                });
-                            }
-                        }
+                if (!room || !room.players[uuid]) return;
 
-                        // JOGADOR NOVO TAMBÉM VAI PARA O LOBBY
+                if (content.start_game !== true) return;
 
-                        if (roomToJoin.lobbyStarted) {
-                            sendToSocket(socket, "start_game", {});
-                        }
+                if (room.lobbyStarted) return;
 
-                        // SINCRONIZAR MISSÃO EM PREPARAÇÃO
+                room.lobbyStarted = true;
 
-                        if (roomToJoin.missionId !== null) {
+                console.log(
+                    `Sala ${socket.roomId} iniciou o jogo!`
+                );
 
-                            sendToSocket(socket, "mission_selected", {
-                                mission_id: roomToJoin.missionId
-                            });
+                sendToRoom(room, "start_game", {});
 
-                            sendReadyUpdate(roomToJoin);
-                        }
+                break;
+            }
 
-                        break;
-                    }
+            // ========================
+            // SELECIONAR MISSÃO
+            // ========================
 
-                    // ========================
-                    // SELECIONAR SOBREVIVENTE
-                    // ========================
+            case "select_mission": {
 
-                    case "select_survivor": {
+                const room = rooms.get(socket.roomId);
 
-                        const room = rooms.get(socket.roomId);
+                if (!room || !room.players[uuid]) return;
 
-                        if (!room || !room.players[uuid]) return;
+                if (!room.lobbyStarted || room.missionStarted) {
+                    return;
+                }
 
-                        if (room.missionStarted) return;
+                const missionId = content.mission_id;
 
-                        const survivorId = String(
-                            content.survivor_id || ""
-                        ).trim().toLowerCase();
+                if (
+                    typeof missionId !== "string" ||
+                    missionId.trim().length === 0
+                ) {
+                    return;
+                }
 
-                        if (!AVAILABLE_SURVIVORS.has(survivorId)) {
-                            sendToSocket(socket, "error", {
-                                msg: "Sobrevivente inválido."
-                            });
-                            return;
-                        }
+                // PRIMEIRA SELEÇÃO
 
-                        playerlist.setSurvivor(uuid, survivorId);
+                if (room.missionId === null) {
 
-                        console.log(
-                            `${uuid} selecionou o sobrevivente ${survivorId}`
-                        );
+                    room.missionId = missionId;
+                    room.readyPlayers.clear();
 
-                        sendToRoom(room, "survivor_selected", {
-                            uuid,
-                            survivor_id: survivorId
-                        });
+                    console.log(
+                        `Sala ${socket.roomId} selecionou ${missionId}`
+                    );
 
-                        break;
-                    }
+                } else if (room.missionId !== missionId) {
 
-                    // ========================
-                    // INICIAR JOGO
-                    // ========================
+                    sendToSocket(socket, "error", {
+                        msg: "Outro jogador já selecionou uma missão diferente."
+                    });
 
-                    case "start_game": {
+                    return;
+                }
 
-                        const room = rooms.get(socket.roomId);
+                // AVISAR TODOS
 
-                        if (!room || !room.players[uuid]) return;
+                sendToRoom(room, "mission_selected", {
+                    mission_id: room.missionId
+                });
 
-                        if (content.start_game !== true) return;
+                sendReadyUpdate(room);
 
-                        if (room.lobbyStarted) return;
+                break;
+            }
 
-                        room.lobbyStarted = true;
+            // ========================
+            // JOGADOR FICA PRONTO
+            // ========================
 
-                        console.log(
-                            `Sala ${socket.roomId} iniciou o jogo!`
-                        );
+            case "player_ready": {
 
-                        sendToRoom(room, "start_game", {});
+                const room = rooms.get(socket.roomId);
 
-                        break;
-                    }
+                if (!room || !room.players[uuid]) return;
 
-                    // ========================
-                    // SELECIONAR MISSÃO
-                    // ========================
+                if (
+                    room.missionStarted ||
+                    room.missionId === null
+                ) {
+                    return;
+                }
 
-                    case "select_mission": {
+                room.readyPlayers.add(uuid);
 
-                        const room = rooms.get(socket.roomId);
+                console.log(
+                    `${uuid} está pronto (${getReadyCount(room)}/${getRoomPlayerCount(room)})`
+                );
 
-                        if (!room || !room.players[uuid]) return;
+                sendReadyUpdate(room);
 
-                        if (!room.lobbyStarted || room.missionStarted) {
-                            return;
-                        }
+                tryStartMission(room, socket.roomId);
 
-                        const missionId = content.mission_id;
+                break;
+            }
 
-                        if (
-                            typeof missionId !== "string" ||
-                            missionId.trim().length === 0
-                        ) {
-                            return;
-                        }
+            // ========================
+            // ESCONDERIJO
+            // ========================
 
-                        // PRIMEIRA SELEÇÃO
+            case "hide_request": {
 
-                        if (room.missionId === null) {
+                const room = rooms.get(socket.roomId);
 
-                            room.missionId = missionId;
-                            room.readyPlayers.clear();
+                if (!room || !room.players[uuid]) return;
 
-                            console.log(
-                                `Sala ${socket.roomId} selecionou ${missionId}`
-                            );
+                const action = content.action;
+                const spotId = String(content.spot_id || "");
 
-                        } else if (room.missionId !== missionId) {
+                if (!spotId) return;
 
-                            sendToSocket(socket, "error", {
-                                msg: "Outro jogador já selecionou uma missão diferente."
-                            });
+                const player = playerlist.get(uuid);
 
-                            return;
-                        }
+                if (!player) return;
 
-                        // AVISAR TODOS
+                // ENTRAR NO ESCONDERIJO
 
-                        sendToRoom(room, "mission_selected", {
-                            mission_id: room.missionId
-                        });
+                if (action === "enter") {
 
-                        sendReadyUpdate(room);
+                    if (player.is_hiding) return;
 
-                        break;
-                    }
+                    const occupyingUuid = room.hidingSpots.get(spotId);
 
-                    // ========================
-                    // JOGADOR FICA PRONTO
-                    // ========================
-
-                    case "player_ready": {
-
-                        const room = rooms.get(socket.roomId);
-
-                        if (!room || !room.players[uuid]) return;
-
-                        if (
-                            room.missionStarted ||
-                            room.missionId === null
-                        ) {
-                            return;
-                        }
-
-                        room.readyPlayers.add(uuid);
-
-                        console.log(
-                            `${uuid} está pronto (${getReadyCount(room)}/${getRoomPlayerCount(room)})`
-                        );
-
-                        sendReadyUpdate(room);
-
-                        tryStartMission(room, socket.roomId);
-
-                        break;
-                    }
-                    // ========================
-                    // ESCONDERIJO
-                    // ========================
-
-                    case "hide_request": {
-
-                        const room = rooms.get(socket.roomId);
-
-                        if (!room || !room.players[uuid]) return;
-
-                        const action = content.action;
-                        const spotId = String(content.spot_id || "");
-
-                        if (!spotId) return;
-
-                        const player = playerlist.get(uuid);
-
-                        if (!player) return;
-
-                        // ENTRAR NO ESCONDERIJO
-
-                        if (action === "enter") {
-
-                            if (player.is_hiding) return;
-
-                            const occupyingUuid = room.hidingSpots.get(spotId);
-
-                            if (occupyingUuid && occupyingUuid !== uuid) {
-                                sendToSocket(socket, "hide_result", {
-                                    accepted: false,
-                                    action: "enter",
-                                    spot_id: spotId
-                                });
-                                return;
-                            }
-
-                            room.hidingSpots.set(spotId, uuid);
-
-                            player.is_hiding = true;
-                            player.hiding_spot_id = spotId;
-
-                        }
-
-                        // SAIR DO ESCONDERIJO
-                        else if (action === "exit") {
-
-                            if (!player.is_hiding) return;
-
-                            if (player.hiding_spot_id !== spotId) return;
-
-                            if (room.hidingSpots.get(spotId) !== uuid) return;
-
-                            room.hidingSpots.delete(spotId);
-
-                            player.is_hiding = false;
-                            player.hiding_spot_id = "";
-
-                        } else {
-                            return;
-                        }
-
-                        sendToRoom(room, "hiding_state", {
-                            uuid,
-                            is_hiding: player.is_hiding,
-                            spot_id: spotId
-                        });
-
+                    if (occupyingUuid && occupyingUuid !== uuid) {
                         sendToSocket(socket, "hide_result", {
-                            accepted: true,
-                            action,
+                            accepted: false,
+                            action: "enter",
                             spot_id: spotId
                         });
-
-                        break;
+                        return;
                     }
-                    // ========================
-                    // POSIÇÃO
-                    // ========================
 
-                    case "position": {
+                    room.hidingSpots.set(spotId, uuid);
 
-                        const room = rooms.get(socket.roomId);
+                    player.is_hiding = true;
+                    player.hiding_spot_id = spotId;
+                }
 
-                        if (!room || !room.players[uuid]) return;
+                // SAIR DO ESCONDERIJO
 
-                        playerlist.update(
+                else if (action === "exit") {
+
+                    if (!player.is_hiding) return;
+
+                    if (player.hiding_spot_id !== spotId) return;
+
+                    if (room.hidingSpots.get(spotId) !== uuid) return;
+
+                    room.hidingSpots.delete(spotId);
+
+                    player.is_hiding = false;
+                    player.hiding_spot_id = "";
+                } else {
+                    return;
+                }
+
+                sendToRoom(room, "hiding_state", {
+                    uuid,
+                    is_hiding: player.is_hiding,
+                    spot_id: spotId
+                });
+
+                sendToSocket(socket, "hide_result", {
+                    accepted: true,
+                    action,
+                    spot_id: spotId
+                });
+
+                break;
+            }
+
+            // ========================
+            // POSIÇÃO
+            // ========================
+
+            case "position": {
+
+                const room = rooms.get(socket.roomId);
+
+                if (!room || !room.players[uuid]) return;
+
+                playerlist.update(
+                    uuid,
+                    content.x,
+                    content.y,
+                    content.z,
+                    content.r_y
+                );
+
+                for (const clientUuid in room.players) {
+
+                    const client = room.players[clientUuid];
+
+                    if (client !== socket) {
+
+                        sendToSocket(client, "update_position", {
                             uuid,
-                            content.x,
-                            content.y,
-                            content.z,
-                            content.r_y
-                        );
-
-                        for (const clientUuid in room.players) {
-
-                            const client = room.players[clientUuid];
-
-                            if (client !== socket) {
-
-                                sendToSocket(client, "update_position", {
-                                    uuid,
-                                    x: content.x,
-                                    y: content.y,
-                                    z: content.z,
-                                    r_y: content.r_y,
-                                    animation: content.animation
-                                });
-                            }
-                        }
-
-                        break;
-                    }
-
-                    // ========================
-                    // SINCRONIZAÇÃO DO KILLER
-                    // ========================
-
-                    case "killer_position": {
-
-                        const room = rooms.get(socket.roomId);
-
-                        if (!room || !room.players[uuid]) return;
-
-                        // Somente o host pode controlar o Killer.
-                        if (room.hostUuid !== uuid) return;
-
-                        const {
-                            x,
-                            y,
-                            z,
-                            r_y
-                        } = content;
-
-                        if (![x, y, z, r_y].every(Number.isFinite)) {
-                            return;
-                        }
-
-                        room.killerState = {
-                            x,
-                            y,
-                            z,
-                            r_y
-                        };
-
-                        sendToRoom(room, "killer_update", room.killerState);
-
-                        break;
-                    }
-
-
-                    case "puzzle_lock_request": {
-                        const room = rooms.get(socket.roomId);
-                        if (!room || !room.players[uuid]) return;
-
-                        const puzzleId = String(content.objective_id || "").trim();
-                        if (!puzzleId) return;
-
-                        if (room.completedPuzzles.has(puzzleId)) {
-                            sendToSocket(socket, "puzzle_lock_update", {
-                                objective_id: puzzleId,
-                                locked: false,
-                                completed: true,
-                                owner_uuid: ""
-                            });
-                            return;
-                        }
-
-                        const owner = room.puzzleLocks.get(puzzleId);
-
-                        if (owner && owner !== uuid) {
-                            sendToSocket(socket, "puzzle_lock_update", {
-                                objective_id: puzzleId,
-                                locked: true,
-                                completed: false,
-                                owner_uuid: owner
-                            });
-                            return;
-                        }
-
-                        room.puzzleLocks.set(puzzleId, uuid);
-
-                        sendToRoom(room, "puzzle_lock_update", {
-                            objective_id: puzzleId,
-                            locked: true,
-                            completed: false,
-                            owner_uuid: uuid
+                            x: content.x,
+                            y: content.y,
+                            z: content.z,
+                            r_y: content.r_y,
+                            animation: content.animation
                         });
-
-                        break;
-                    }
-
-                    case "puzzle_lock_release": {
-                        const room = rooms.get(socket.roomId);
-                        if (!room || !room.players[uuid]) return;
-
-                        const puzzleId = String(content.objective_id || "");
-
-                        if (room.puzzleLocks.get(puzzleId) !== uuid) return;
-
-                        room.puzzleLocks.delete(puzzleId);
-
-                        sendToRoom(room, "puzzle_lock_update", {
-                            objective_id: puzzleId,
-                            locked: false,
-                            completed: false,
-                            owner_uuid: uuid
-                        });
-
-                        break;
-                    }
-
-                    case "puzzle_complete": {
-                        const room = rooms.get(socket.roomId);
-                        if (!room || !room.players[uuid]) return;
-
-                        const puzzleId = String(content.objective_id || "");
-
-                        if (room.puzzleLocks.get(puzzleId) !== uuid) return;
-
-                        room.puzzleLocks.delete(puzzleId);
-                        room.completedPuzzles.add(puzzleId);
-
-                        sendToRoom(room, "puzzle_lock_update", {
-                            objective_id: puzzleId,
-                            locked: false,
-                            completed: true,
-                            owner_uuid: uuid
-                        });
-
-                        break;
-                    }
-
-
-                    // ========================
-                    // CHAT
-                    // ========================
-
-                    case "chat": {
-
-                        const room = rooms.get(socket.roomId);
-
-                        if (!room || !room.players[uuid]) return;
-
-                        sendToRoom(room, "new_chat_message", {
-                            uuid,
-                            msg: content.msg
-                        });
-
-                        break;
                     }
                 }
-            });
+
+                break;
+            }
 
             // ========================
-            // DESCONECTAR
+            // SINCRONIZAÇÃO DO KILLER
             // ========================
-        socket.on("close", () => {
+
+            case "killer_position": {
+
+                const room = rooms.get(socket.roomId);
+
+                if (!room || !room.players[uuid]) return;
+
+                // Somente o host pode controlar o Killer.
+                if (room.hostUuid !== uuid) return;
+
+                const {
+                    x,
+                    y,
+                    z,
+                    r_y
+                } = content;
+
+                if (![x, y, z, r_y].every(Number.isFinite)) {
+                    return;
+                }
+
+                room.killerState = {
+                    x,
+                    y,
+                    z,
+                    r_y
+                };
+
+                sendToRoom(room, "killer_update", room.killerState);
+
+                break;
+            }
+
+            // ========================
+            // BLOQUEAR PUZZLE
+            // ========================
+
+            case "puzzle_lock_request": {
+
+                const room = rooms.get(socket.roomId);
+
+                if (!room || !room.players[uuid]) return;
+
+                const puzzleId = String(
+                    content.objective_id || ""
+                ).trim();
+
+                if (!puzzleId) return;
+
+                if (room.completedPuzzles.has(puzzleId)) {
+                    sendToSocket(socket, "puzzle_lock_update", {
+                        objective_id: puzzleId,
+                        locked: false,
+                        completed: true,
+                        owner_uuid: ""
+                    });
+                    return;
+                }
+
+                const owner = room.puzzleLocks.get(puzzleId);
+
+                if (owner && owner !== uuid) {
+                    sendToSocket(socket, "puzzle_lock_update", {
+                        objective_id: puzzleId,
+                        locked: true,
+                        completed: false,
+                        owner_uuid: owner
+                    });
+                    return;
+                }
+
+                room.puzzleLocks.set(puzzleId, uuid);
+
+                sendToRoom(room, "puzzle_lock_update", {
+                    objective_id: puzzleId,
+                    locked: true,
+                    completed: false,
+                    owner_uuid: uuid
+                });
+
+                break;
+            }
+
+            // ========================
+            // LIBERAR PUZZLE
+            // ========================
+
+            case "puzzle_lock_release": {
+
+                const room = rooms.get(socket.roomId);
+
+                if (!room || !room.players[uuid]) return;
+
+                const puzzleId = String(
+                    content.objective_id || ""
+                );
+
+                if (room.puzzleLocks.get(puzzleId) !== uuid) return;
+
+                room.puzzleLocks.delete(puzzleId);
+
+                sendToRoom(room, "puzzle_lock_update", {
+                    objective_id: puzzleId,
+                    locked: false,
+                    completed: false,
+                    owner_uuid: uuid
+                });
+
+                break;
+            }
+
+            // ========================
+            // CONCLUIR PUZZLE
+            // ========================
+
+            case "puzzle_complete": {
+
+                const room = rooms.get(socket.roomId);
+
+                if (!room || !room.players[uuid]) return;
+
+                const puzzleId = String(
+                    content.objective_id || ""
+                );
+
+                if (room.puzzleLocks.get(puzzleId) !== uuid) return;
+
+                room.puzzleLocks.delete(puzzleId);
+                room.completedPuzzles.add(puzzleId);
+
+                sendToRoom(room, "puzzle_lock_update", {
+                    objective_id: puzzleId,
+                    locked: false,
+                    completed: true,
+                    owner_uuid: uuid
+                });
+
+                break;
+            }
+
+            // ========================
+            // CHAT
+            // ========================
+
+            case "chat": {
+
+                const room = rooms.get(socket.roomId);
+
+                if (!room || !room.players[uuid]) return;
+
+                sendToRoom(room, "new_chat_message", {
+                    uuid,
+                    msg: content.msg
+                });
+
+                break;
+            }
+        }
+    });
+
+    // ========================
+    // DESCONECTAR
+    // ========================
+
+    socket.on("close", () => {
 
         console.log(`Cliente desconectado: ${uuid}`);
 
@@ -801,6 +828,7 @@ wss.on("connection", (socket) => {
         const room = rooms.get(roomCode);
 
         if (!room) return;
+
         // LIBERAR ESCONDERIJOS DO JOGADOR
 
         for (const [spotId, occupyingUuid] of room.hidingSpots) {
@@ -813,6 +841,23 @@ wss.on("connection", (socket) => {
                     uuid,
                     is_hiding: false,
                     spot_id: spotId
+                });
+            }
+        }
+
+        // LIBERAR PUZZLES DO JOGADOR DESCONECTADO
+
+        for (const [puzzleId, ownerUuid] of room.puzzleLocks) {
+
+            if (ownerUuid === uuid) {
+
+                room.puzzleLocks.delete(puzzleId);
+
+                sendToRoom(room, "puzzle_lock_update", {
+                    objective_id: puzzleId,
+                    locked: false,
+                    completed: false,
+                    owner_uuid: uuid
                 });
             }
         }
