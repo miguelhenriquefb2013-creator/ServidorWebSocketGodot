@@ -791,5 +791,91 @@ wss.on("connection", (socket) => {
             // ========================
             // DESCONECTAR
             // ========================
+        socket.on("close", () => {
 
-            socket.on("cl
+        console.log(`Cliente desconectado: ${uuid}`);
+
+        playerlist.remove(uuid);
+
+        const roomCode = socket.roomId;
+        const room = rooms.get(roomCode);
+
+        if (!room) return;
+        // LIBERAR ESCONDERIJOS DO JOGADOR
+
+        for (const [spotId, occupyingUuid] of room.hidingSpots) {
+
+            if (occupyingUuid === uuid) {
+
+                room.hidingSpots.delete(spotId);
+
+                sendToRoom(room, "hiding_state", {
+                    uuid,
+                    is_hiding: false,
+                    spot_id: spotId
+                });
+            }
+        }
+
+        delete room.players[uuid];
+
+        // TRANSFERIR HOST
+
+        if (room.hostUuid === uuid) {
+
+            room.hostUuid = Object.keys(room.players)[0] || null;
+
+            if (room.hostUuid) {
+                sendToRoom(room, "host_changed", {
+                    host_uuid: room.hostUuid
+                });
+
+                console.log(
+                    `Novo host da sala ${roomCode}: ${room.hostUuid}`
+                );
+            }
+        }
+
+        room.readyPlayers.delete(uuid);
+
+        // AVISAR OS OUTROS JOGADORES
+
+        sendToRoom(room, "player_disconnected", {
+            uuid
+        });
+
+        // REMOVER SALA VAZIA
+
+        if (getRoomPlayerCount(room) === 0) {
+
+            rooms.delete(roomCode);
+
+            console.log(
+                `Sala ${roomCode} vazia e removida.`
+            );
+
+            return;
+        }
+
+        // ATUALIZAR PREPARAÇÃO
+
+        if (room.missionId !== null && !room.missionStarted) {
+
+            sendReadyUpdate(room);
+
+            tryStartMission(room, roomCode);
+        }
+    });
+});
+
+// ========================
+// ERROS DO SERVIDOR
+// ========================
+
+wss.on("error", (error) => {
+    console.error("Erro no WebSocket:", error);
+});
+
+server.on("error", (error) => {
+    console.error("Erro no servidor:", error);
+});
