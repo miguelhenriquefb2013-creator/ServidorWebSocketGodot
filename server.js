@@ -175,6 +175,37 @@ const playerlist = {
 };
 
 // ========================
+// VERIFICAR OBJETIVOS DA MISSÃO
+// ========================
+
+function checkMissionObjectives(room, roomCode) {
+    if (!room || !room.missionStarted || room.missionReady) return;
+
+    const requirements = {
+        mission_01: { coins: 100, objectives: 0 },
+        mission_02: { coins: 450, objectives: 3 },
+        mission_03: { coins: 450, objectives: 4 }
+    };
+
+    const requirement = requirements[room.missionId];
+    if (!requirement) return;
+
+    if (room.coins < requirement.coins) return;
+    if (room.completedMissionObjectives.size < requirement.objectives) return;
+
+    room.missionReady = true;
+
+    console.log(`Objetivos concluídos na sala ${roomCode}. Iniciando Overclock.`);
+
+    sendToRoom(room, "mission_objectives_ready", {
+        mission_id: room.missionId,
+        coins: room.coins,
+        completed_objectives: room.completedMissionObjectives.size,
+        required_objectives: requirement.objectives
+    });
+}
+
+// ========================
 // INICIAR MISSÃO
 // ========================
 
@@ -257,6 +288,8 @@ wss.on("connection", (socket) => {
                     coins: room.coins
                 });
 
+                checkMissionObjectives(room, socket.roomId);
+
                 break;
             }
 
@@ -294,6 +327,7 @@ wss.on("connection", (socket) => {
                     puzzleLocks: new Map(),
                     completedPuzzles: new Set(),
                     completedMissionObjectives: new Set(),
+                    missionReady: false,
                     extractionActive: false,
                     missionFinished: false,
                     extractionEndAt: 0,
@@ -529,6 +563,8 @@ wss.on("connection", (socket) => {
 
                     room.missionId = missionId;
                     room.readyPlayers.clear();
+                    room.completedMissionObjectives.clear();
+                    room.missionReady = false;
 
                     console.log(
                         `Sala ${socket.roomId} selecionou ${missionId}`
@@ -768,15 +804,20 @@ wss.on("connection", (socket) => {
                 const room = rooms.get(socket.roomId);
 
                 if (!room || !room.players[uuid]) return;
-                if (!room.missionStarted || room.missionFinished) return;
+                if (!room.missionStarted || room.missionReady) return;
 
-                const objectiveId = String(
-                    content.objective_id || ""
-                ).trim();
+                const objectiveId = String(content.objective_id || "").trim();
+                if (!objectiveId || objectiveId.length > 80) return;
 
-                if (!objectiveId || objectiveId.length > 128) return;
+                // IDs permitidos conforme a missão selecionada.
+                const validIds = {
+                    mission_02: new Set(["music_box_1", "music_box_2", "music_box_3"]),
+                    mission_03: new Set(["valve_1", "valve_2", "valve_3", "valve_4"])
+                };
 
-                // Impede que o mesmo objetivo seja concluído mais de uma vez.
+                const missionIds = validIds[room.missionId];
+                if (!missionIds || !missionIds.has(objectiveId)) return;
+
                 if (room.completedMissionObjectives.has(objectiveId)) return;
 
                 room.completedMissionObjectives.add(objectiveId);
@@ -784,12 +825,10 @@ wss.on("connection", (socket) => {
                 sendToRoom(room, "mission_objective_update", {
                     objective_id: objectiveId,
                     completed: true,
-                    completed_by: uuid
+                    completed_count: room.completedMissionObjectives.size
                 });
 
-                console.log(
-                    `Objetivo ${objectiveId} concluído na sala ${socket.roomId}`
-                );
+                checkMissionObjectives(room, socket.roomId);
 
                 break;
             }
