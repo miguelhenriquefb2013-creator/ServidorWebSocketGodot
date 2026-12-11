@@ -73,101 +73,6 @@ function sendReadyUpdate(room) {
 }
 
 // ========================
-// FINALIZAR EXTRAÇÃO
-// ========================
-
-function finishExtraction(room, roomCode) {
-    if (!room || !room.extractionActive) return;
-
-    room.extractionActive = false;
-    room.missionFinished = true;
-
-    if (room.extractionTimer) {
-        clearTimeout(room.extractionTimer);
-        room.extractionTimer = null;
-    }
-
-    const savedPlayers = [];
-    const eliminatedPlayers = [];
-
-    for (const playerUuid of room.extractionPlayers) {
-        if (room.escapedPlayers.has(playerUuid)) {
-            savedPlayers.push(playerUuid);
-        } else {
-            eliminatedPlayers.push(playerUuid);
-        }
-    }
-
-    const missionRewards = {
-        mission_01: 100,
-        mission_02: 200,
-        mission_03: 250
-    };
-
-    const reward = missionRewards[room.missionId] || 0;
-
-    console.log(
-        `Extração encerrada na sala ${roomCode}. ` +
-        `Salvos: ${savedPlayers.length}. ` +
-        `Eliminados: ${eliminatedPlayers.length}. ` +
-        `Recompensa: ${reward}.`
-    );
-
-    sendToRoom(room, "extraction_finished", {
-        mission_id: room.missionId,
-        saved_players: savedPlayers,
-        eliminated_players: eliminatedPlayers,
-        reward
-    });
-
-    // A cota pertence à missão que acabou; não é a recompensa.
-    room.coins = 0;
-    sendToRoom(room, "coins_update", {
-        coins: room.coins
-    });
-
-    // Dá tempo para todos carregarem o lobby antes de liberar outra missão.
-    room.lobbyResetTimer = setTimeout(() => {
-        resetMissionForLobby(room, roomCode);
-    }, 6000);
-}
-
-function resetMissionForLobby(room, roomCode) {
-    if (!room || rooms.get(roomCode) !== room) return;
-
-    room.missionId = null;
-    room.missionStarted = false;
-    room.missionReady = false;
-    room.missionFinished = false;
-    room.lobbyStarted = true;
-
-    room.readyPlayers.clear();
-    room.completedMissionObjectives.clear();
-    room.completedPuzzles.clear();
-    room.puzzleLocks.clear();
-    room.hidingSpots.clear();
-
-    room.extractionActive = false;
-    room.extractionEndAt = 0;
-    room.extractionPlayers.clear();
-    room.escapedPlayers.clear();
-    room.changeeLoneliness = 100;
-    room.killerState = null;
-
-    if (room.extractionTimer) {
-        clearTimeout(room.extractionTimer);
-        room.extractionTimer = null;
-    }
-
-    if (room.lobbyResetTimer) {
-        clearTimeout(room.lobbyResetTimer);
-        room.lobbyResetTimer = null;
-    }
-
-    console.log(`Sala ${roomCode} pronta para selecionar outra missão.`);
-}
-
-// ========================
 // SISTEMA DE JOGADORES
 // ========================
 
@@ -230,37 +135,6 @@ const playerlist = {
         );
     }
 };
-
-// ========================
-// VERIFICAR OBJETIVOS DA MISSÃO
-// ========================
-
-function checkMissionObjectives(room, roomCode) {
-    if (!room || !room.missionStarted || room.missionReady) return;
-
-    const requirements = {
-        mission_01: { coins: 100, objectives: 0 },
-        mission_02: { coins: 450, objectives: 3 },
-        mission_03: { coins: 450, objectives: 4 }
-    };
-
-    const requirement = requirements[room.missionId];
-    if (!requirement) return;
-
-    if (room.coins < requirement.coins) return;
-    if (room.completedMissionObjectives.size < requirement.objectives) return;
-
-    room.missionReady = true;
-
-    console.log(`Objetivos concluídos na sala ${roomCode}. Iniciando Overclock.`);
-
-    sendToRoom(room, "mission_objectives_ready", {
-        mission_id: room.missionId,
-        coins: room.coins,
-        completed_objectives: room.completedMissionObjectives.size,
-        required_objectives: requirement.objectives
-    });
-}
 
 // ========================
 // INICIAR MISSÃO
@@ -345,8 +219,6 @@ wss.on("connection", (socket) => {
                     coins: room.coins
                 });
 
-                checkMissionObjectives(room, socket.roomId);
-
                 break;
             }
 
@@ -382,17 +254,7 @@ wss.on("connection", (socket) => {
                     coins: 0,
                     hidingSpots: new Map(),
                     puzzleLocks: new Map(),
-                    completedPuzzles: new Set(),
-                    completedMissionObjectives: new Set(),
-                    missionReady: false,
-                    extractionActive: false,
-                    missionFinished: false,
-                    extractionEndAt: 0,
-                    extractionTimer: null,
-                    lobbyResetTimer: null,
-                    extractionPlayers: new Set(),
-                    escapedPlayers: new Set(),
-                    changeeLoneliness: 100
+                    completedPuzzles: new Set()
                 };
 
                 rooms.set(newRoomId, room);
@@ -602,11 +464,7 @@ wss.on("connection", (socket) => {
 
                 if (!room || !room.players[uuid]) return;
 
-                if (
-                    !room.lobbyStarted ||
-                    room.missionStarted ||
-                    room.missionFinished
-                ) {
+                if (!room.lobbyStarted || room.missionStarted) {
                     return;
                 }
 
@@ -625,8 +483,6 @@ wss.on("connection", (socket) => {
 
                     room.missionId = missionId;
                     room.readyPlayers.clear();
-                    room.completedMissionObjectives.clear();
-                    room.missionReady = false;
 
                     console.log(
                         `Sala ${socket.roomId} selecionou ${missionId}`
@@ -832,70 +688,6 @@ wss.on("connection", (socket) => {
             }
 
             // ========================
-            // SINCRONIZAR LONELINESS DO CHANGEE
-            // ========================
-
-            case "changee_loneliness": {
-
-                const room = rooms.get(socket.roomId);
-
-                if (!room || !room.players[uuid]) return;
-
-                // Somente o host calcula e envia a barra do Changee.
-                if (room.hostUuid !== uuid) return;
-
-                const value = Number(content.value);
-
-                if (!Number.isFinite(value)) return;
-
-                room.changeeLoneliness = Math.max(0, Math.min(100, value));
-
-                sendToRoom(room, "changee_loneliness_update", {
-                    value: room.changeeLoneliness
-                });
-
-                break;
-            }
-
-            // ========================
-            // CONCLUIR OBJETIVO DA MISSÃO
-            // ========================
-
-            case "mission_objective_complete": {
-
-                const room = rooms.get(socket.roomId);
-
-                if (!room || !room.players[uuid]) return;
-                if (!room.missionStarted || room.missionReady) return;
-
-                const objectiveId = String(content.objective_id || "").trim();
-                if (!objectiveId || objectiveId.length > 80) return;
-
-                // IDs permitidos conforme a missão selecionada.
-                const validIds = {
-                    mission_02: new Set(["music_box_1", "music_box_2", "music_box_3"]),
-                    mission_03: new Set(["valve_1", "valve_2", "valve_3", "valve_4"])
-                };
-
-                const missionIds = validIds[room.missionId];
-                if (!missionIds || !missionIds.has(objectiveId)) return;
-
-                if (room.completedMissionObjectives.has(objectiveId)) return;
-
-                room.completedMissionObjectives.add(objectiveId);
-
-                sendToRoom(room, "mission_objective_update", {
-                    objective_id: objectiveId,
-                    completed: true,
-                    completed_count: room.completedMissionObjectives.size
-                });
-
-                checkMissionObjectives(room, socket.roomId);
-
-                break;
-            }
-
-            // ========================
             // BLOQUEAR PUZZLE
             // ========================
 
@@ -1003,90 +795,6 @@ wss.on("connection", (socket) => {
             }
 
             // ========================
-            // INICIAR EXTRAÇÃO
-            // ========================
-
-            case "extraction_start": {
-
-                const room = rooms.get(socket.roomId);
-
-                if (!room || !room.players[uuid]) return;
-
-                // Somente o host pode iniciar a extração.
-                if (room.hostUuid !== uuid) return;
-
-                if (!room.missionStarted || !room.missionReady) return;
-
-                if (room.extractionActive || room.missionFinished) return;
-
-                const duration = Number(content.duration);
-
-                if (!Number.isInteger(duration)) return;
-
-                if (duration < 30 || duration > 300) return;
-
-                room.extractionActive = true;
-                room.missionFinished = false;
-                room.extractionEndAt = Date.now() + duration * 1000;
-
-                room.extractionPlayers = new Set(
-                    Object.keys(room.players)
-                );
-
-                room.escapedPlayers = new Set();
-
-                console.log(
-                    `Overclock iniciado na sala ${socket.roomId}. ` +
-                    `Tempo: ${duration} segundos.`
-                );
-
-                sendToRoom(room, "extraction_started", {
-                    duration,
-                    end_at: room.extractionEndAt,
-                    total_players: room.extractionPlayers.size,
-                    escaped: 0
-                });
-
-                room.extractionTimer = setTimeout(() => {
-                    finishExtraction(room, socket.roomId);
-                }, duration * 1000);
-
-                break;
-            }
-
-            // ========================
-            // JOGADOR CHEGOU À SAFEZONE
-            // ========================
-
-            case "extraction_escape": {
-
-                const room = rooms.get(socket.roomId);
-
-                if (!room || !room.players[uuid]) return;
-
-                if (!room.extractionActive) return;
-
-                if (!room.extractionPlayers.has(uuid)) return;
-
-                if (room.escapedPlayers.has(uuid)) return;
-
-                room.escapedPlayers.add(uuid);
-
-                sendToRoom(room, "extraction_player_escaped", {
-                    uuid,
-                    escaped: room.escapedPlayers.size,
-                    total: room.extractionPlayers.size
-                });
-
-                console.log(
-                    `Jogador ${uuid} chegou à SafeZone ` +
-                    `(${room.escapedPlayers.size}/${room.extractionPlayers.size}).`
-                );
-
-                break;
-            }
-
-            // ========================
             // CHAT
             // ========================
 
@@ -1184,16 +892,6 @@ wss.on("connection", (socket) => {
         // REMOVER SALA VAZIA
 
         if (getRoomPlayerCount(room) === 0) {
-
-            if (room.extractionTimer) {
-                clearTimeout(room.extractionTimer);
-                room.extractionTimer = null;
-            }
-
-            if (room.lobbyResetTimer) {
-                clearTimeout(room.lobbyResetTimer);
-                room.lobbyResetTimer = null;
-            }
 
             rooms.delete(roomCode);
 
