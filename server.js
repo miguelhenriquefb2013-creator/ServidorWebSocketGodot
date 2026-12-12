@@ -83,13 +83,14 @@ const playerlist = {
         return this.players.find(player => player.uuid === uuid);
     },
 
-    add(uuid, roomCode) {
+    add(uuid, roomCode, playerName = "Player") {
         const playersInRoom = this.getByRoom(roomCode);
         const isFirstPlayer = playersInRoom.length === 0;
 
         const player = {
             uuid,
             room: roomCode,
+            player_name: playerName,
             survivor_id: "charlie",
             x: isFirstPlayer ? 550 : 700,
             y: 300,
@@ -262,9 +263,14 @@ wss.on("connection", (socket) => {
 
                 room.players[uuid] = socket;
 
+                const playerName = String(
+                    content.player_name || "Player"
+                ).trim().slice(0, 16) || "Player";
+
                 const newPlayer = playerlist.add(
                     uuid,
-                    newRoomId
+                    newRoomId,
+                    playerName
                 );
 
                 console.log(`Sala ${newRoomId} criada por ${uuid}`);
@@ -322,9 +328,14 @@ wss.on("connection", (socket) => {
 
                 roomToJoin.players[uuid] = socket;
 
+                const playerName = String(
+                    content.player_name || "Player"
+                ).trim().slice(0, 16) || "Player";
+
                 const newPlayer = playerlist.add(
                     uuid,
-                    roomCode
+                    roomCode,
+                    playerName
                 );
 
                 console.log(
