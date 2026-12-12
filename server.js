@@ -247,6 +247,7 @@ wss.on("connection", (socket) => {
                     players: {},
                     hostUuid: uuid,
                     killerState: null,
+                    changeeLoneliness: 100,
                     missionId: null,
                     readyPlayers: new Set(),
                     missionStarted: false,
@@ -647,6 +648,33 @@ wss.on("connection", (socket) => {
                         });
                     }
                 }
+
+                break;
+            }
+
+            // ========================
+            // SINCRONIZAÇÃO DA SOLIDÃO DO CHANGEE
+            // ========================
+
+            case "changee_loneliness": {
+
+                const room = rooms.get(socket.roomId);
+
+                if (!room || !room.players[uuid]) return;
+
+                // Somente o host pode atualizar a solidão.
+                if (room.hostUuid !== uuid) return;
+
+                const value = content.value;
+
+                if (!Number.isFinite(value)) return;
+                if (value < 0 || value > 100) return;
+
+                room.changeeLoneliness = value;
+
+                sendToRoom(room, "changee_loneliness_update", {
+                    value: room.changeeLoneliness
+                });
 
                 break;
             }
